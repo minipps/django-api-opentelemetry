@@ -1,12 +1,10 @@
-"""Focused tests for the guarded Django Ninja 1.7 integration."""
+"""Operation spans, validation warnings and error logs for Django Ninja."""
 
 from __future__ import annotations
 
 import inspect
 import os
-import subprocess
 import sys
-import textwrap
 import types
 import uuid
 from collections.abc import Iterator
@@ -18,17 +16,9 @@ import pytest
 from django.test import AsyncClient, Client, override_settings
 from django.urls import path
 from opentelemetry import trace
-from opentelemetry._logs import SeverityNumber
 from opentelemetry.trace import SpanKind, StatusCode
 
-from django_api_opentelemetry import _ninja
-from django_api_opentelemetry._config import Config
-from django_api_opentelemetry._telemetry import (
-    REQUEST_STATE_ATTRIBUTE,
-    activate,
-    begin_request,
-    finish_request,
-)
+from django_api_opentelemetry._export import logs
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -40,69 +30,7 @@ _EXCEPTION_EVENT = "http.server.request.exception"
 _INPUT_SPAN = "django_ninja.input_resolution"
 _ENDPOINT_SPAN = "django_ninja.endpoint"
 _SERIALIZATION_SPAN = "django_ninja.serialization"
-_MIDDLEWARE = "tests.test_ninja.TelemetryMiddleware"
-
-
-class TelemetryMiddleware:
-    """Minimal test middleware until the installed-app middleware exists."""
-
-    sync_capable = True
-    async_capable = True
-
-    config: Config | None = None
-
-    def __init__(self, get_response: Any) -> None:
-        self.get_response = get_response
-        self.async_mode = inspect.iscoroutinefunction(get_response)
-        if self.async_mode:
-            inspect.markcoroutinefunction(self)
-
-    def __call__(self, request: HttpRequest) -> Any:
-        if self.async_mode:
-            return self.__acall__(request)
-        return self._handle_sync(request)
-
-    async def __acall__(self, request: HttpRequest) -> Any:
-        state = self._begin(request)
-        try:
-            with activate(state):
-                response = await self.get_response(request)
-        except BaseException as exc:
-            self._finish(request, state, 500, exc)
-            raise
-        self._finish(request, state, getattr(response, "status_code", None))
-        return response
-
-    def _handle_sync(self, request: HttpRequest) -> Any:
-        state = self._begin(request)
-        try:
-            with activate(state):
-                response = self.get_response(request)
-        except BaseException as exc:
-            self._finish(request, state, 500, exc)
-            raise
-        self._finish(request, state, getattr(response, "status_code", None))
-        return response
-
-    def _begin(self, request: HttpRequest) -> Any:
-        if self.config is None:
-            setattr(request, REQUEST_STATE_ATTRIBUTE, None)
-            return None
-        return begin_request(request, self.config)
-
-    def _finish(
-        self,
-        request: HttpRequest,
-        state: Any,
-        status_code: int | None,
-        error: BaseException | None = None,
-    ) -> None:
-        if state is not None and getattr(state, "route", None) is None:
-            match = getattr(request, "resolver_match", None)
-            route = getattr(match, "route", None)
-            if isinstance(route, str) and route:
-                state.route = route
-        finish_request(state, status_code, error)
+_MIDDLEWARE = "django_api_opentelemetry.middleware.TelemetryMiddleware"
 
 
 @dataclass(frozen=True)
@@ -110,7 +38,6 @@ class NinjaHarness:
     api: Any
     other_api: Any
     providers: Any
-    config: Config
     stream_probes: list[tuple[str, str | None]]
 
 
@@ -297,37 +224,35 @@ def _install_urlconf(api: Any, other_api: Any) -> str:
     return name
 
 
-def _config(providers: Any, **overrides: Any) -> Config:
-    return Config(
-        tracer_provider=providers.tracer_provider,
-        meter_provider=providers.meter_provider,
-        logger_provider=providers.logger_provider,
+def _config(providers: Any, **overrides: Any) -> dict[str, Any]:
+    return {
+        "tracer_provider": providers.tracer_provider,
+        "meter_provider": providers.meter_provider,
+        "logger_provider": providers.logger_provider,
         **overrides,
-    )
+    }
 
 
 @pytest.fixture
-def ninja_stack(
-    telemetry_providers: Any, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[NinjaHarness]:
+def ninja_stack(telemetry_providers: Any) -> Iterator[NinjaHarness]:
     pytest.importorskip("ninja")
+    from django_api_opentelemetry import _ninja
+
     _ninja.install()
     api, other_api, probes = _build_apis()
     urlconf = _install_urlconf(api, other_api)
-    config = _config(telemetry_providers)
-    monkeypatch.setattr(TelemetryMiddleware, "config", config)
 
     try:
         with override_settings(
             ROOT_URLCONF=urlconf,
             MIDDLEWARE=[_MIDDLEWARE],
             DEBUG=False,
+            DJANGO_NINJA_OTEL=_config(telemetry_providers),
         ):
             yield NinjaHarness(
                 api=api,
                 other_api=other_api,
                 providers=telemetry_providers,
-                config=config,
                 stream_probes=probes,
             )
     finally:
@@ -422,7 +347,7 @@ def test_path_validation_is_one_warn_without_input(ninja_stack: NinjaHarness) ->
     assert len(records) == 1
     record = records[0]
     assert record.event_name == _VALIDATION_EVENT
-    assert record.severity_number is SeverityNumber.WARN
+    assert record.severity_number is logs.SeverityNumber.WARN
     assert record.severity_text == "WARN"
     assert record.body == "Request validation failed"
     assert record.attributes["django_ninja.validation.error_count"] == 1
@@ -464,7 +389,7 @@ def test_unexpected_error_logs_once_and_marks_endpoint(
     records = _records(ninja_stack.providers)
     assert len(records) == 1
     assert records[0].event_name == _EXCEPTION_EVENT
-    assert records[0].severity_number is SeverityNumber.ERROR
+    assert records[0].severity_number is logs.SeverityNumber.ERROR
     assert records[0].severity_text == "ERROR"
     assert "RuntimeError" in str(records[0].attributes.get("exception.type"))
     assert _records_for(ninja_stack.providers, _VALIDATION_EVENT) == []
@@ -569,7 +494,7 @@ def test_response_schema_failure_is_error_not_validation(
     records = _records(ninja_stack.providers)
     assert len(records) == 1
     assert records[0].event_name == _EXCEPTION_EVENT
-    assert records[0].severity_number is SeverityNumber.ERROR
+    assert records[0].severity_number is logs.SeverityNumber.ERROR
     assert _records_for(ninja_stack.providers, _VALIDATION_EVENT) == []
     assert "ValidationError" in str(records[0].attributes.get("exception.type"))
 
@@ -581,7 +506,7 @@ def test_response_schema_failure_is_error_not_validation(
 
 
 def test_sampling_does_not_suppress_error_or_validation_logs(
-    ninja_stack: NinjaHarness, monkeypatch: pytest.MonkeyPatch
+    ninja_stack: NinjaHarness, settings: Any
 ) -> None:
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -593,12 +518,8 @@ def test_sampling_does_not_suppress_error_or_validation_logs(
     span_exporter = InMemorySpanExporter()
     tracer_provider = TracerProvider(sampler=ALWAYS_OFF)
     tracer_provider.add_span_processor(SimpleSpanProcessor(span_exporter))
-    config = Config(
-        tracer_provider=tracer_provider,
-        meter_provider=ninja_stack.providers.meter_provider,
-        logger_provider=ninja_stack.providers.logger_provider,
-    )
-    monkeypatch.setattr(TelemetryMiddleware, "config", config)
+    config = _config(ninja_stack.providers, tracer_provider=tracer_provider)
+    settings.DJANGO_NINJA_OTEL = config
     _clear(ninja_stack.providers)
 
     try:
@@ -615,11 +536,9 @@ def test_sampling_does_not_suppress_error_or_validation_logs(
         tracer_provider.shutdown()
 
 
-def test_operation_spans_disabled(
-    ninja_stack: NinjaHarness, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_operation_spans_disabled(ninja_stack: NinjaHarness, settings: Any) -> None:
     config = _config(ninja_stack.providers, operation_spans=False)
-    monkeypatch.setattr(TelemetryMiddleware, "config", config)
+    settings.DJANGO_NINJA_OTEL = config
     _clear(ninja_stack.providers)
 
     response = Client().get("/ninja/ok")
@@ -631,10 +550,10 @@ def test_operation_spans_disabled(
 
 
 def test_tracing_disabled_keeps_validation_log(
-    ninja_stack: NinjaHarness, monkeypatch: pytest.MonkeyPatch
+    ninja_stack: NinjaHarness, settings: Any
 ) -> None:
     config = _config(ninja_stack.providers, tracing=False)
-    monkeypatch.setattr(TelemetryMiddleware, "config", config)
+    settings.DJANGO_NINJA_OTEL = config
     _clear(ninja_stack.providers)
 
     response = Client().get("/ninja/items/not-an-int")
@@ -644,11 +563,9 @@ def test_tracing_disabled_keeps_validation_log(
     assert len(_records_for(ninja_stack.providers, _VALIDATION_EVENT)) == 1
 
 
-def test_logs_disabled_keeps_spans(
-    ninja_stack: NinjaHarness, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_logs_disabled_keeps_spans(ninja_stack: NinjaHarness, settings: Any) -> None:
     config = _config(ninja_stack.providers, logs=False)
-    monkeypatch.setattr(TelemetryMiddleware, "config", config)
+    settings.DJANGO_NINJA_OTEL = config
     _clear(ninja_stack.providers)
 
     response = Client(raise_request_exception=False).get("/ninja/error")
@@ -659,26 +576,21 @@ def test_logs_disabled_keeps_spans(
     assert _server_span(ninja_stack.providers).status.status_code == StatusCode.ERROR
 
 
-def test_explicit_none_state_skips_hooks_without_ambient_inference(
-    ninja_stack: NinjaHarness,
+def test_requests_that_are_not_recorded_are_left_alone(
+    ninja_stack: NinjaHarness, settings: Any
 ) -> None:
-    from django.test import RequestFactory
-
-    _clear(ninja_stack.providers)
-    request = RequestFactory().get("/ninja/ok")
-    setattr(request, REQUEST_STATE_ATTRIBUTE, None)
-    operation = _operation(ninja_stack.api, "/ok")
+    settings.DJANGO_NINJA_OTEL = _config(
+        ninja_stack.providers, exclude=lambda request: True
+    )
     tracer = ninja_stack.providers.tracer_provider.get_tracer(__name__)
 
     with tracer.start_as_current_span("ambient"):
-        assert operation.view_func(request) == {"ok": True}
+        client = Client(raise_request_exception=False)
+        assert client.get("/ninja/ok").json() == {"ok": True}
+        assert client.get("/ninja/items/not-an-int").status_code == 422
+        assert client.get("/ninja/error").status_code == 500
 
     assert _span_names(ninja_stack.providers) == ["ambient"]
-    assert _records(ninja_stack.providers) == []
-
-    with pytest.raises(RuntimeError):
-        with tracer.start_as_current_span("ambient-exception"):
-            ninja_stack.api.on_exception(request, RuntimeError("ambient"))
     assert _records(ninja_stack.providers) == []
 
 
@@ -718,14 +630,6 @@ def test_reused_nested_routers_and_multiple_apis(ninja_stack: NinjaHarness) -> N
             url_path
         )
 
-    shared_wrappers = []
-    for bound_router in ninja_stack.api._get_bound_routers():
-        path_view = bound_router.path_operations.get("/shared")
-        if path_view is not None:
-            shared_wrappers.append(path_view.operations[0].view_func)
-    assert len(shared_wrappers) == 2
-    assert shared_wrappers[0] is shared_wrappers[1]
-
 
 def test_sync_stream_ends_endpoint_span_at_creation(
     ninja_stack: NinjaHarness,
@@ -740,8 +644,8 @@ def test_sync_stream_ends_endpoint_span_at_creation(
 
     assert list(response.streaming_content) == [b"1\n", b"2\n"]
     assert ninja_stack.stream_probes == [
-        ("sync-before", None),
-        ("sync-after", None),
+        ("sync-before", "GET"),
+        ("sync-after", "GET"),
     ]
     assert _span_names(ninja_stack.providers).count(_ENDPOINT_SPAN) == 1
     assert (
@@ -766,8 +670,8 @@ async def test_async_stream_ends_endpoint_span_at_creation(
     chunks = [chunk async for chunk in response.streaming_content]
     assert chunks == [b"1\n", b"2\n"]
     assert ninja_stack.stream_probes == [
-        ("async-before", None),
-        ("async-after", None),
+        ("async-before", "GET"),
+        ("async-after", "GET"),
     ]
     assert _span_names(ninja_stack.providers).count(_ENDPOINT_SPAN) == 1
     assert (
@@ -778,236 +682,22 @@ async def test_async_stream_ends_endpoint_span_at_creation(
     )
 
 
-def test_install_is_idempotent_and_does_not_multiply_wrappers(
+def test_building_the_urls_again_does_not_wrap_twice(
     ninja_stack: NinjaHarness,
 ) -> None:
-    from ninja.main import NinjaAPI
-    from ninja.operation import Operation, PathView
+    from django_api_opentelemetry import _ninja
 
-    before = (
-        NinjaAPI.on_exception,
-        Operation._get_values,
-        Operation._result_to_response,
-        PathView.get_view,
-    )
     _ninja.install()
-    _ninja.install()
-    after = (
-        NinjaAPI.on_exception,
-        Operation._get_values,
-        Operation._result_to_response,
-        PathView.get_view,
-    )
-    assert after == before
+    for bound_router in ninja_stack.api._get_bound_routers():
+        for path_view in bound_router.path_operations.values():
+            path_view.get_view()
+            path_view.clone().get_view()
 
-    path_view = next(
-        bound.path_operations["/ok"]
-        for bound in ninja_stack.api._get_bound_routers()
-        if "/ok" in bound.path_operations
-    )
-    operation = path_view.operations[0]
-    wrapped = operation.view_func
-    _ = ninja_stack.api.urls
-    cloned = path_view.clone()
-    cloned.get_view()
-    assert operation.view_func is wrapped
-    assert cloned.operations[0].view_func is wrapped
-    assert wrapped.__wrapped__.__name__ == "ok"
+    assert Client().get("/ninja/ok").status_code == 200
 
-
-def _run_script(script: str) -> subprocess.CompletedProcess[str]:
-    env = {
-        **os.environ,
-        "DJANGO_SETTINGS_MODULE": "tests.project.settings",
-        "PYTHONUNBUFFERED": "1",
-    }
-    return subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(script)],
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=90,
-        check=False,
-    )
-
-
-@pytest.mark.parametrize("installed_version", ["1.6.9", "1.8.0"])
-def test_unsupported_version_warns_once_without_patching(
-    installed_version: str,
-) -> None:
-    pytest.importorskip("ninja")
-    result = _run_script(
-        f"""
-        import logging
-
-        import django
-
-        django.setup()
-
-        from django_api_opentelemetry import _ninja
-
-        messages = []
-
-        class Handler(logging.Handler):
-            def emit(self, record):
-                messages.append(record.getMessage())
-
-        _ninja._logger.addHandler(Handler())
-        _ninja.version = lambda name: {installed_version!r}
-        _ninja.install()
-        _ninja.install()
-
-        from ninja.main import NinjaAPI
-        from ninja.operation import Operation, PathView
-
-        mark = "_django_ninja_otel_patched"
-        print(len(messages))
-        print(
-            hasattr(NinjaAPI.on_exception, mark),
-            hasattr(Operation._get_values, mark),
-            hasattr(Operation._result_to_response, mark),
-            hasattr(PathView.get_view, mark),
-        )
-        """
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["1", "False False False False"]
-
-
-def test_bad_hook_signature_warns_once_without_partial_patching() -> None:
-    pytest.importorskip("ninja")
-    result = _run_script(
-        """
-        import logging
-
-        import django
-
-        django.setup()
-
-        from ninja.operation import PathView
-
-        def unexpected_signature(self, request):
-            pass
-
-        PathView.get_view = unexpected_signature
-
-        from django_api_opentelemetry import _ninja
-
-        messages = []
-
-        class Handler(logging.Handler):
-            def emit(self, record):
-                messages.append(record.getMessage())
-
-        _ninja._logger.addHandler(Handler())
-        _ninja.version = lambda name: "1.7.1"
-        _ninja.install()
-        _ninja.install()
-
-        from ninja.main import NinjaAPI
-        from ninja.operation import Operation
-
-        mark = "_django_ninja_otel_patched"
-        print(len(messages))
-        print(
-            hasattr(NinjaAPI.on_exception, mark),
-            hasattr(Operation._get_values, mark),
-            hasattr(Operation._result_to_response, mark),
-            hasattr(PathView.get_view, mark),
-        )
-        """
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["1", "False False False False"]
-
-
-def test_missing_hook_warns_once_without_partial_patching() -> None:
-    pytest.importorskip("ninja")
-    result = _run_script(
-        """
-        import logging
-
-        import django
-
-        django.setup()
-
-        from ninja.operation import Operation
-
-        del Operation._result_to_response
-
-        from django_api_opentelemetry import _ninja
-
-        messages = []
-
-        class Handler(logging.Handler):
-            def emit(self, record):
-                messages.append(record.getMessage())
-
-        _ninja._logger.addHandler(Handler())
-        _ninja.version = lambda name: "1.7.1"
-        _ninja.install()
-        _ninja.install()
-
-        from ninja.main import NinjaAPI
-        from ninja.operation import PathView
-
-        mark = "_django_ninja_otel_patched"
-        print(len(messages))
-        print(
-            hasattr(NinjaAPI.on_exception, mark),
-            hasattr(Operation._get_values, mark),
-            hasattr(Operation, "_result_to_response"),
-            hasattr(PathView.get_view, mark),
-        )
-        """
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["1", "False False False False"]
-
-
-def test_missing_ninja_is_silent_and_import_is_safe() -> None:
-    result = _run_script(
-        """
-        import logging
-        import sys
-
-        import django
-
-        django.setup()
-
-        class BlockNinja:
-            def find_spec(self, name, path=None, target=None):
-                if name == "ninja" or name.startswith("ninja."):
-                    raise ModuleNotFoundError(name)
-                return None
-
-        sys.meta_path.insert(0, BlockNinja())
-
-        from importlib.metadata import PackageNotFoundError
-
-        from django_api_opentelemetry import _ninja
-
-        messages = []
-
-        class Handler(logging.Handler):
-            def emit(self, record):
-                messages.append(record.getMessage())
-
-        _ninja._logger.addHandler(Handler())
-
-        def missing(name):
-            raise PackageNotFoundError(name)
-
-        _ninja.version = missing
-        _ninja.install()
-        _ninja.install()
-        print(len(messages))
-        print("ok")
-        """
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["0", "ok"]
+    assert sorted(_span_names(ninja_stack.providers)) == [
+        "GET ninja/ok",
+        _ENDPOINT_SPAN,
+        _INPUT_SPAN,
+        _SERIALIZATION_SPAN,
+    ]

@@ -1,4 +1,4 @@
-"""Optional ASGI lifespan wrapper for graceful telemetry shutdown."""
+"""Flush telemetry when an ASGI server shuts down."""
 
 from __future__ import annotations
 
@@ -8,47 +8,33 @@ from asgiref.typing import (
     ASGI3Application,
     ASGIReceiveCallable,
     ASGISendCallable,
-    LifespanShutdownCompleteEvent,
-    LifespanStartupCompleteEvent,
     Scope,
 )
 
-from . import _runtime
-
-__all__ = ["instrument_asgi"]
+from ._export import shutdown
 
 
 def instrument_asgi(application: ASGI3Application) -> ASGI3Application:
-    """Wrap an ASGI application with minimal Django-compatible lifespan support.
+    """Add ASGI lifespan support to Django's application.
 
-    Native Django ASGI applications do not implement lifespan. This wrapper
-    forwards every non-lifespan scope unchanged, acknowledges startup without
-    initializing exporters, and performs package-owned shutdown when the server
-    closes the lifespan. No Django class or signal is patched.
+    Django does not handle lifespan events, so it never hears that the server is
+    stopping. This answers them, and flushes telemetry on shutdown. Everything
+    else goes to Django unchanged.
     """
 
     async def instrumented(
-        scope: Scope,
-        receive: ASGIReceiveCallable,
-        send: ASGISendCallable,
+        scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable
     ) -> None:
         if scope["type"] != "lifespan":
             await application(scope, receive, send)
             return
-
         while True:
             message = await receive()
             if message["type"] == "lifespan.startup":
-                startup_complete: LifespanStartupCompleteEvent = {
-                    "type": "lifespan.startup.complete"
-                }
-                await send(startup_complete)
+                await send({"type": "lifespan.startup.complete"})
             elif message["type"] == "lifespan.shutdown":
-                await asyncio.to_thread(_runtime.shutdown)
-                shutdown_complete: LifespanShutdownCompleteEvent = {
-                    "type": "lifespan.shutdown.complete"
-                }
-                await send(shutdown_complete)
+                await asyncio.to_thread(shutdown)
+                await send({"type": "lifespan.shutdown.complete"})
                 return
 
     return instrumented

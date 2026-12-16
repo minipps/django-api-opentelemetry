@@ -125,16 +125,27 @@ def test_invalid_auto_configure_environment(monkeypatch: pytest.MonkeyPatch) -> 
         get_config()
 
 
+def test_otel_sdk_disabled_turns_everything_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "TRUE")
+    set_config({"tracing": True})
+
+    config = get_config()
+
+    assert (config.tracing, config.metrics, config.logs) == (False, False, False)
+
+
 def test_non_string_setting_names_are_rejected() -> None:
     set_config({1: True, "unknown": False})
-    with pytest.raises(ImproperlyConfigured, match="unsupported setting"):
+    with pytest.raises(ImproperlyConfigured, match="has no 1 option"):
         get_config()
 
 
 def test_django_setting_must_be_a_mapping() -> None:
     set_config(["tracing"])
 
-    with pytest.raises(ImproperlyConfigured, match="must be a mapping"):
+    with pytest.raises(ImproperlyConfigured, match="must be a dictionary"):
         get_config()
 
 
@@ -167,7 +178,7 @@ def test_exclude_must_be_callable() -> None:
     set_config({"exclude": "/health"})
 
     with pytest.raises(
-        ImproperlyConfigured, match=r"DJANGO_NINJA_OTEL\['exclude'\] must be a callable"
+        ImproperlyConfigured, match=r"DJANGO_NINJA_OTEL\['exclude'\] must be a function"
     ):
         get_config()
 
@@ -210,7 +221,5 @@ def test_api_provider_duck_contract_is_accepted() -> None:
 def test_provider_requires_its_api_method(key: str, method: str) -> None:
     set_config({key: object()})
 
-    with pytest.raises(
-        ImproperlyConfigured, match=rf"must provide a callable {method}"
-    ):
+    with pytest.raises(ImproperlyConfigured, match=rf"must have a {method}\(\) method"):
         get_config()
