@@ -7,7 +7,7 @@ For people and coding agents alike. User documentation is in `docs/`.
 | File in `src/django_api_opentelemetry/` | What it does |
 | --- | --- |
 | `apps.py` | Adds the middleware, connects the error signal, installs the framework hooks |
-| `_config.py` | Reads and validates the `DJANGO_NINJA_OTEL` setting |
+| `_config.py` | Reads and validates the `DJANGO_API_OTEL` setting |
 | `middleware.py` | Follows each request from start to finish, including streaming |
 | `_telemetry.py` | Creates the spans, metrics and log events |
 | `_ninja.py`, `_drf.py` | Wrap the framework methods that every request goes through |
@@ -50,7 +50,8 @@ uvx --with-requirements docs/requirements.txt --from sphinx sphinx-build -W docs
 - **Never break a request.** Anything that calls OpenTelemetry or user code goes
   inside `fail_open()`. The application's own exceptions pass through unchanged.
 - **Never record user data.** No paths, queries, headers, bodies or rejected
-  input. URL patterns, status codes and exception details are fine.
+  input. Exception messages are the only exception, and `privacy_mode` leaves
+  those out. `docs/privacy.md` makes promises about this, so keep it true.
 - **Plain Django must work** without Ninja, DRF or the OpenTelemetry SDK. Only
   import those where they are needed.
 - **Names are a public API.** People build dashboards and alerts on the span,

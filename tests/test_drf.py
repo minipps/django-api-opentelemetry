@@ -75,7 +75,7 @@ def drf_stack(telemetry_providers: TelemetryProviders) -> Iterator[DrfHarness]:
         MIDDLEWARE=[_MIDDLEWARE],
         DEBUG=False,
         REST_FRAMEWORK=dict(_DRF_SETTINGS),
-        DJANGO_NINJA_OTEL=_telemetry_settings(telemetry_providers),
+        DJANGO_API_OTEL=_telemetry_settings(telemetry_providers),
     ):
         yield DrfHarness(providers=telemetry_providers, urls=drf_urls)
 
@@ -614,7 +614,7 @@ def test_exclusion_suppresses_hooks_even_with_an_ambient_span(
     tracer = drf_stack.providers.tracer_provider.get_tracer(__name__)
     excluded = _telemetry_settings(drf_stack.providers, exclude=lambda request: True)
 
-    with override_settings(DJANGO_NINJA_OTEL=excluded):
+    with override_settings(DJANGO_API_OTEL=excluded):
         with tracer.start_as_current_span("ambient"):
             response = Client().get("/drf/api-view/")
 
@@ -627,7 +627,7 @@ def test_operation_spans_can_be_disabled(drf_stack: DrfHarness) -> None:
     _clear(drf_stack.providers)
     disabled = _telemetry_settings(drf_stack.providers, operation_spans=False)
 
-    with override_settings(DJANGO_NINJA_OTEL=disabled):
+    with override_settings(DJANGO_API_OTEL=disabled):
         response = Client().get("/drf/api-view/")
 
     assert response.status_code == 200
@@ -639,7 +639,7 @@ def test_tracing_disabled_keeps_validation_log(drf_stack: DrfHarness) -> None:
     _clear(drf_stack.providers)
     disabled = _telemetry_settings(drf_stack.providers, tracing=False)
 
-    with override_settings(DJANGO_NINJA_OTEL=disabled):
+    with override_settings(DJANGO_API_OTEL=disabled):
         response = _post_json("/drf/validation/manual/", {})
 
     assert response.status_code == 400
@@ -653,7 +653,7 @@ def test_logs_disabled_keeps_spans_and_error_status(drf_stack: DrfHarness) -> No
     _clear(drf_stack.providers)
     disabled = _telemetry_settings(drf_stack.providers, logs=False)
 
-    with override_settings(DJANGO_NINJA_OTEL=disabled):
+    with override_settings(DJANGO_API_OTEL=disabled):
         response = Client(raise_request_exception=False).get("/drf/unexpected/")
 
     assert response.status_code == 500
@@ -668,7 +668,7 @@ def test_http_instrumentation_disabled_keeps_drf_operations(
     _clear(drf_stack.providers)
     disabled = _telemetry_settings(drf_stack.providers, http_instrumentation=False)
 
-    with override_settings(DJANGO_NINJA_OTEL=disabled):
+    with override_settings(DJANGO_API_OTEL=disabled):
         response = Client().get("/drf/api-view/")
 
     assert response.status_code == 200
@@ -686,7 +686,7 @@ def test_disabled_http_ownership_parents_drf_operations_to_ambient_span(
     disabled = _telemetry_settings(drf_stack.providers, http_instrumentation=False)
     tracer = drf_stack.providers.tracer_provider.get_tracer(__name__)
 
-    with override_settings(DJANGO_NINJA_OTEL=disabled):
+    with override_settings(DJANGO_API_OTEL=disabled):
         with tracer.start_as_current_span("ambient-owner") as ambient:
             response = Client().get("/drf/api-view/")
 

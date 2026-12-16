@@ -12,8 +12,10 @@ Add one app to your project and every request gives you:
 - **The steps inside your API**: validation, your endpoint and serialization in
   Ninja; dispatch, authentication and rendering in DRF.
 
-It records no URLs, query strings, headers or request bodies, and a failure in
-telemetry never breaks a request.
+It does not record IP addresses, users, URLs, headers or request bodies, and has a
+[privacy mode](https://django-api-opentelemetry.readthedocs.io/en/latest/privacy.html)
+that leaves out exception messages too. A failure in telemetry never breaks a
+request.
 
 ## Quick start
 
@@ -32,7 +34,7 @@ INSTALLED_APPS = [
 Then tell it where your collector is and start your server as usual:
 
 ```bash
-export DJANGO_NINJA_OTEL_AUTO_CONFIGURE=true
+export DJANGO_API_OTEL_AUTO_CONFIGURE=true
 export OTEL_SERVICE_NAME=my-api
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 ```
@@ -53,6 +55,7 @@ application = instrument_asgi(get_asgi_application())
 - [Getting started](https://django-api-opentelemetry.readthedocs.io/en/latest/)
 - [Configuration](https://django-api-opentelemetry.readthedocs.io/en/latest/configuration.html)
 - [What gets recorded](https://django-api-opentelemetry.readthedocs.io/en/latest/telemetry.html)
+- [Privacy and GDPR](https://django-api-opentelemetry.readthedocs.io/en/latest/privacy.html)
 - [Running in production](https://django-api-opentelemetry.readthedocs.io/en/latest/production.html)
 
 ## Supported versions

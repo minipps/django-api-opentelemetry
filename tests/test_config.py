@@ -15,13 +15,14 @@ if not settings.configured:
 
 @pytest.fixture(autouse=True)
 def clean_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("DJANGO_NINJA_OTEL_AUTO_CONFIGURE", raising=False)
-    if hasattr(settings, "DJANGO_NINJA_OTEL"):
-        monkeypatch.delattr(settings, "DJANGO_NINJA_OTEL")
+    for name in ("DJANGO_API_OTEL", "DJANGO_NINJA_OTEL"):
+        monkeypatch.delenv(f"{name}_AUTO_CONFIGURE", raising=False)
+        if hasattr(settings, name):
+            monkeypatch.delattr(settings, name)
 
 
 def set_config(value: Any) -> None:
-    settings.DJANGO_NINJA_OTEL = value
+    settings.DJANGO_API_OTEL = value
 
 
 def test_config_fields_and_defaults() -> None:
@@ -33,6 +34,7 @@ def test_config_fields_and_defaults() -> None:
         "logs",
         "operation_spans",
         "http_instrumentation",
+        "privacy_mode",
         "auto_configure",
         "exclude",
         "tracer_provider",
@@ -45,6 +47,7 @@ def test_config_fields_and_defaults() -> None:
     assert config.logs is True
     assert config.operation_spans is True
     assert config.http_instrumentation is True
+    assert config.privacy_mode is False
     assert config.auto_configure is False
     assert config.exclude is None
     assert config.tracer_provider is None
@@ -80,13 +83,13 @@ def test_explicit_booleans_and_exclude() -> None:
 def test_auto_configure_environment_and_explicit_precedence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("DJANGO_NINJA_OTEL_AUTO_CONFIGURE", "true")
+    monkeypatch.setenv("DJANGO_API_OTEL_AUTO_CONFIGURE", "true")
     assert get_config().auto_configure is True
 
     set_config({"auto_configure": False})
     assert get_config().auto_configure is False
 
-    monkeypatch.setenv("DJANGO_NINJA_OTEL_AUTO_CONFIGURE", "false")
+    monkeypatch.setenv("DJANGO_API_OTEL_AUTO_CONFIGURE", "false")
     set_config({"auto_configure": True})
     assert get_config().auto_configure is True
 
@@ -94,7 +97,7 @@ def test_auto_configure_environment_and_explicit_precedence(
 def test_explicit_auto_configure_ignores_invalid_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("DJANGO_NINJA_OTEL_AUTO_CONFIGURE", "sometimes")
+    monkeypatch.setenv("DJANGO_API_OTEL_AUTO_CONFIGURE", "sometimes")
     set_config({"auto_configure": False})
 
     assert get_config().auto_configure is False
@@ -104,7 +107,7 @@ def test_explicit_auto_configure_ignores_invalid_environment(
 def test_auto_configure_accepts_true_values(
     monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
-    monkeypatch.setenv("DJANGO_NINJA_OTEL_AUTO_CONFIGURE", value)
+    monkeypatch.setenv("DJANGO_API_OTEL_AUTO_CONFIGURE", value)
 
     assert get_config().auto_configure is True
 
@@ -113,16 +116,44 @@ def test_auto_configure_accepts_true_values(
 def test_auto_configure_accepts_false_values(
     monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
-    monkeypatch.setenv("DJANGO_NINJA_OTEL_AUTO_CONFIGURE", value)
+    monkeypatch.setenv("DJANGO_API_OTEL_AUTO_CONFIGURE", value)
 
     assert get_config().auto_configure is False
 
 
 def test_invalid_auto_configure_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DJANGO_NINJA_OTEL_AUTO_CONFIGURE", "sometimes")
+    monkeypatch.setenv("DJANGO_API_OTEL_AUTO_CONFIGURE", "sometimes")
 
-    with pytest.raises(ImproperlyConfigured, match="DJANGO_NINJA_OTEL_AUTO_CONFIGURE"):
+    with pytest.raises(ImproperlyConfigured, match="DJANGO_API_OTEL_AUTO_CONFIGURE"):
         get_config()
+
+
+def test_old_names_still_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "DJANGO_NINJA_OTEL", {"logs": False}, raising=False)
+    monkeypatch.setenv("DJANGO_NINJA_OTEL_AUTO_CONFIGURE", "true")
+
+    with pytest.warns(DeprecationWarning) as warnings:
+        config = get_config()
+
+    assert (config.logs, config.auto_configure) == (False, True)
+    assert [str(warning.message) for warning in warnings] == [
+        "DJANGO_NINJA_OTEL has been renamed to DJANGO_API_OTEL.",
+        "DJANGO_NINJA_OTEL_AUTO_CONFIGURE has been renamed to "
+        "DJANGO_API_OTEL_AUTO_CONFIGURE.",
+    ]
+
+
+@pytest.mark.filterwarnings("error")
+def test_new_names_win_over_old_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "DJANGO_NINJA_OTEL", {"logs": False}, raising=False)
+    monkeypatch.setenv("DJANGO_NINJA_OTEL_AUTO_CONFIGURE", "true")
+    monkeypatch.setenv("DJANGO_API_OTEL_AUTO_CONFIGURE", "false")
+    set_config({"metrics": False})
+
+    config = get_config()
+
+    assert (config.logs, config.metrics) == (True, False)
+    assert config.auto_configure is False
 
 
 def test_otel_sdk_disabled_turns_everything_off(
@@ -164,6 +195,7 @@ def test_unknown_setting_is_rejected() -> None:
         "logs",
         "operation_spans",
         "http_instrumentation",
+        "privacy_mode",
         "auto_configure",
     ],
 )
@@ -178,7 +210,7 @@ def test_exclude_must_be_callable() -> None:
     set_config({"exclude": "/health"})
 
     with pytest.raises(
-        ImproperlyConfigured, match=r"DJANGO_NINJA_OTEL\['exclude'\] must be a function"
+        ImproperlyConfigured, match=r"DJANGO_API_OTEL\['exclude'\] must be a function"
     ):
         get_config()
 

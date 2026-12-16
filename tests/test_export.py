@@ -34,7 +34,7 @@ settings.configure(
     ALLOWED_HOSTS=["testserver"],
     INSTALLED_APPS=["django_api_opentelemetry"],
     ROOT_URLCONF=__name__,
-    DJANGO_NINJA_OTEL=options,
+    DJANGO_API_OTEL=options,
     LOGGING_CONFIG=None,
 )
 django.setup()

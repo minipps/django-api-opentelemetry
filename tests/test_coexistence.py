@@ -55,8 +55,8 @@ def test_real_contrib_and_ninja_operation_span_coexistence(
 ) -> None:
     providers = telemetry_providers
     original_middleware = settings.MIDDLEWARE
-    had_config = hasattr(settings, "DJANGO_NINJA_OTEL")
-    original_config = getattr(settings, "DJANGO_NINJA_OTEL", None)
+    had_config = hasattr(settings, "DJANGO_API_OTEL")
+    original_config = getattr(settings, "DJANGO_API_OTEL", None)
     instrumentor = DjangoInstrumentor()
     urlconf = f"tests._coexistence_urls_{uuid.uuid4().hex}"
     module: types.ModuleType | None = None
@@ -75,7 +75,7 @@ def test_real_contrib_and_ninja_operation_span_coexistence(
             MIDDLEWARE_PATH,
             DjangoInstrumentor._opentelemetry_middleware,
         ]
-        settings.DJANGO_NINJA_OTEL = {
+        settings.DJANGO_API_OTEL = {
             "tracer_provider": providers.tracer_provider,
             "meter_provider": providers.meter_provider,
             "logger_provider": providers.logger_provider,
@@ -109,9 +109,9 @@ def test_real_contrib_and_ninja_operation_span_coexistence(
         instrumentor.uninstrument()
         settings.MIDDLEWARE = original_middleware
         if had_config:
-            settings.DJANGO_NINJA_OTEL = original_config
-        elif hasattr(settings, "DJANGO_NINJA_OTEL"):
-            del settings.DJANGO_NINJA_OTEL
+            settings.DJANGO_API_OTEL = original_config
+        elif hasattr(settings, "DJANGO_API_OTEL"):
+            del settings.DJANGO_API_OTEL
         if module is not None:
             sys.modules.pop(urlconf, None)
 

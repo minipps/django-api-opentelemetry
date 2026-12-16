@@ -54,7 +54,7 @@ avoid duplicates.
 
 **Nothing arrives.** Check that:
 
-1. `DJANGO_NINJA_OTEL_AUTO_CONFIGURE` is `true` and `OTEL_EXPORTER_OTLP_ENDPOINT`
+1. `DJANGO_API_OTEL_AUTO_CONFIGURE` is `true` and `OTEL_EXPORTER_OTLP_ENDPOINT`
    is set in the environment of the server process.
 2. The endpoint is the HTTP port, usually 4318. Port 4317 is for gRPC.
 3. The server has had a request. Nothing is sent before that.

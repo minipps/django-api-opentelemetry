@@ -17,7 +17,7 @@ services:
     working_dir: /workspace
     environment:
       - UV_PROJECT_ENVIRONMENT=/opt/venv
-      - DJANGO_NINJA_OTEL_AUTO_CONFIGURE
+      - DJANGO_API_OTEL_AUTO_CONFIGURE
       - OTEL_SDK_DISABLED
       - OTEL_SERVICE_NAME
       - OTEL_RESOURCE_ATTRIBUTES

@@ -60,7 +60,7 @@ def test_middleware_stays_where_the_project_put_it(
 def test_invalid_settings_stop_django_from_starting(
     app_config: TelemetryConfig, settings: Any
 ) -> None:
-    settings.DJANGO_NINJA_OTEL = {"metrics": "yes"}
+    settings.DJANGO_API_OTEL = {"metrics": "yes"}
 
     with pytest.raises(ImproperlyConfigured, match="metrics"):
         app_config.ready()

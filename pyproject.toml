@@ -42,6 +42,7 @@ otlp = [
 [dependency-groups]
 dev = [
     "build>=1.2",
+    "django-asgi-lifespan>=0.5",
     "django-stubs>=5.2",
     "httpx>=0.27",
     "opentelemetry-instrumentation-django[asgi]>=0.65b0",
