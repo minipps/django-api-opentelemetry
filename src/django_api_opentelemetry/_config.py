@@ -1,4 +1,4 @@
-"""Read and validate the ``DJANGO_NINJA_OTEL`` Django setting."""
+"""Read and validate the ``DJANGO_NINJA_OTEL`` setting."""
 
 from __future__ import annotations
 
@@ -9,39 +9,28 @@ from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
-from django.http import HttpRequest
 
 if TYPE_CHECKING:
-    from opentelemetry._logs import LoggerProvider
+    from django.http import HttpRequest
     from opentelemetry.metrics import MeterProvider
     from opentelemetry.trace import TracerProvider
 
-_ENV_AUTO_CONFIGURE = "DJANGO_NINJA_OTEL_AUTO_CONFIGURE"
-_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
-_FALSE_VALUES = frozenset({"0", "false", "no", "off"})
+    from ._export import logs as otel_logs
 
-_BOOLEAN_KEYS = frozenset(
-    {
-        "tracing",
-        "metrics",
-        "logs",
-        "operation_spans",
-        "http_instrumentation",
-        "auto_configure",
-    }
-)
-_PROVIDER_KEYS = {
+_AUTO_CONFIGURE_ENV = "DJANGO_NINJA_OTEL_AUTO_CONFIGURE"
+_ENV_BOOLEANS = {
+    **dict.fromkeys(("1", "true", "yes", "on"), True),
+    **dict.fromkeys(("", "0", "false", "no", "off"), False),
+}
+_PROVIDER_METHODS = {
     "tracer_provider": "get_tracer",
     "meter_provider": "get_meter",
     "logger_provider": "get_logger",
 }
-_ALLOWED_KEYS = _BOOLEAN_KEYS | {"exclude"} | set(_PROVIDER_KEYS)
 
 
 @dataclass(frozen=True, slots=True)
 class Config:
-    """Normalized package configuration."""
-
     tracing: bool = True
     metrics: bool = True
     logs: bool = True
@@ -51,83 +40,47 @@ class Config:
     exclude: Callable[[HttpRequest], bool] | None = None
     tracer_provider: TracerProvider | None = None
     meter_provider: MeterProvider | None = None
-    logger_provider: LoggerProvider | None = None
+    logger_provider: otel_logs.LoggerProvider | None = None
 
 
 def get_config() -> Config:
-    """Return the validated configuration from Django settings and environment."""
+    """Return the configuration, or raise ``ImproperlyConfigured``."""
+    values = getattr(settings, "DJANGO_NINJA_OTEL", None)
+    if values is None:
+        values = {}
+    if not isinstance(values, Mapping):
+        raise ImproperlyConfigured("DJANGO_NINJA_OTEL must be a dictionary.")
+    for name, value in values.items():
+        _validate(name, value)
 
-    raw = getattr(settings, "DJANGO_NINJA_OTEL", None)
-    if raw is None:
-        raw = {}
-    if not isinstance(raw, Mapping):
-        raise ImproperlyConfigured(
-            "DJANGO_NINJA_OTEL must be a mapping of setting names to values."
-        )
+    options = dict(values)
+    if "auto_configure" not in options:
+        options["auto_configure"] = _auto_configure_from_environment()
+    if os.environ.get("OTEL_SDK_DISABLED", "").strip().lower() == "true":
+        options.update(tracing=False, metrics=False, logs=False)
+    return Config(**options)
 
-    unknown = sorted(repr(key) for key in raw if key not in _ALLOWED_KEYS)
-    if unknown:
-        raise ImproperlyConfigured(
-            "DJANGO_NINJA_OTEL contains unsupported setting(s): "
-            + ", ".join(unknown)
-            + "."
-        )
 
-    values: dict[str, Any] = {}
-    for key in _BOOLEAN_KEYS:
-        if key in raw:
-            values[key] = _validate_bool(key, raw[key])
-
-    auto_configure = (
-        values["auto_configure"]
-        if "auto_configure" in values
-        else _environment_bool(_ENV_AUTO_CONFIGURE)
-    )
-
-    exclude = raw.get("exclude")
-    if exclude is not None and not callable(exclude):
-        raise ImproperlyConfigured(
-            "DJANGO_NINJA_OTEL['exclude'] must be a callable receiving HttpRequest."
-        )
-
-    providers: dict[str, Any] = {}
-    for key, method in _PROVIDER_KEYS.items():
-        provider = raw.get(key)
-        if provider is not None and not callable(getattr(provider, method, None)):
+def _validate(name: Any, value: Any) -> None:
+    if name not in Config.__dataclass_fields__:
+        raise ImproperlyConfigured(f"DJANGO_NINJA_OTEL has no {name!r} option.")
+    if name == "exclude":
+        if value is not None and not callable(value):
             raise ImproperlyConfigured(
-                f"DJANGO_NINJA_OTEL[{key!r}] must provide a callable {method}()."
+                "DJANGO_NINJA_OTEL['exclude'] must be a function that takes a request."
             )
-        providers[key] = provider
-
-    return Config(
-        tracing=values.get("tracing", True),
-        metrics=values.get("metrics", True),
-        logs=values.get("logs", True),
-        operation_spans=values.get("operation_spans", True),
-        http_instrumentation=values.get("http_instrumentation", True),
-        auto_configure=auto_configure,
-        exclude=exclude,
-        tracer_provider=providers["tracer_provider"],
-        meter_provider=providers["meter_provider"],
-        logger_provider=providers["logger_provider"],
-    )
+    elif name in _PROVIDER_METHODS:
+        method = _PROVIDER_METHODS[name]
+        if value is not None and not callable(getattr(value, method, None)):
+            raise ImproperlyConfigured(
+                f"DJANGO_NINJA_OTEL[{name!r}] must have a {method}() method."
+            )
+    elif not isinstance(value, bool):
+        raise ImproperlyConfigured(f"DJANGO_NINJA_OTEL[{name!r}] must be a boolean.")
 
 
-def _validate_bool(key: str, value: Any) -> bool:
-    if not isinstance(value, bool):
-        raise ImproperlyConfigured(f"DJANGO_NINJA_OTEL[{key!r}] must be a boolean.")
-    return value
-
-
-def _environment_bool(name: str) -> bool:
-    value = os.environ.get(name)
-    if value is None or value == "":
-        return False
-    normalized = value.strip().lower()
-    if normalized in _TRUE_VALUES:
-        return True
-    if normalized in _FALSE_VALUES:
-        return False
-    raise ImproperlyConfigured(
-        f"{name} must be one of: true, false (or 1/0, yes/no, on/off)."
-    )
+def _auto_configure_from_environment() -> bool:
+    value = os.environ.get(_AUTO_CONFIGURE_ENV, "").strip().lower()
+    if value not in _ENV_BOOLEANS:
+        raise ImproperlyConfigured(f"{_AUTO_CONFIGURE_ENV} must be true or false.")
+    return _ENV_BOOLEANS[value]

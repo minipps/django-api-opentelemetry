@@ -12,8 +12,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
     from django.test import AsyncClient, Client
-    from opentelemetry.sdk._logs import LoggerProvider, ReadableLogRecord
-    from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
+    from opentelemetry.sdk.logs import LoggerProvider, ReadableLogRecord
+    from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter
     from opentelemetry.sdk.metrics.export import MetricsData
     from opentelemetry.sdk.resources import Resource
     from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
@@ -63,6 +63,27 @@ class TelemetryProviders:
 
         return self.metric_reader.get_metrics_data()
 
+    @property
+    def server_spans(self) -> list[ReadableSpan]:
+        return [span for span in self.spans if span.kind.name == "SERVER"]
+
+    def events(self, name: str | None = None) -> list[Any]:
+        """Return the log records, optionally only those with one event name."""
+
+        records = [item.log_record for item in self.logs]
+        return [item for item in records if name in (None, item.event_name)]
+
+    def points(self) -> dict[str, list[Any]]:
+        """Collect metrics and return the data points by metric name."""
+
+        data = self.metrics()
+        return {
+            metric.name: list(metric.data.data_points)
+            for resource in (data.resource_metrics if data else ())
+            for scope in resource.scope_metrics
+            for metric in scope.metrics
+        }
+
 
 @pytest.fixture
 def telemetry_providers() -> Iterator[TelemetryProviders]:
@@ -78,15 +99,18 @@ def telemetry_providers() -> Iterator[TelemetryProviders]:
         reason="the OpenTelemetry SDK is required for telemetry fixture tests",
     )
 
-    from opentelemetry.sdk._logs import LoggerProvider
-
     try:
-        from opentelemetry.sdk._logs.export import (
-            InMemoryLogRecordExporter as InMemoryLogExporter,
+        from opentelemetry.sdk.logs import LoggerProvider
+        from opentelemetry.sdk.logs.export import (
+            InMemoryLogRecordExporter,
+            SimpleLogRecordProcessor,
         )
-    except ImportError:  # pragma: no cover - compatibility with older SDKs
-        from opentelemetry.sdk._logs.export import InMemoryLogExporter
-    from opentelemetry.sdk._logs.export import SimpleLogRecordProcessor
+    except ImportError:  # OpenTelemetry < 1.46
+        from opentelemetry.sdk._logs import LoggerProvider
+        from opentelemetry.sdk._logs.export import (
+            InMemoryLogRecordExporter,
+            SimpleLogRecordProcessor,
+        )
     from opentelemetry.sdk.metrics import MeterProvider
     from opentelemetry.sdk.metrics.export import InMemoryMetricReader
     from opentelemetry.sdk.resources import Resource
@@ -102,7 +126,7 @@ def telemetry_providers() -> Iterator[TelemetryProviders]:
     tracer_provider = TracerProvider(resource=resource)
     tracer_provider.add_span_processor(SimpleSpanProcessor(span_exporter))
 
-    log_exporter = InMemoryLogExporter()
+    log_exporter = InMemoryLogRecordExporter()
     logger_provider = LoggerProvider(resource=resource)
     logger_provider.add_log_record_processor(SimpleLogRecordProcessor(log_exporter))
 
@@ -122,9 +146,17 @@ def telemetry_providers() -> Iterator[TelemetryProviders]:
         resource=resource,
     )
 
+    # The test settings leave the app out of INSTALLED_APPS, so connect the signal
+    # that it would have connected.
+    from django.core.signals import got_request_exception
+
+    from django_api_opentelemetry.middleware import log_unhandled_exception
+
+    got_request_exception.connect(log_unhandled_exception, dispatch_uid="tests")
     try:
         yield providers
     finally:
+        got_request_exception.disconnect(dispatch_uid="tests")
         meter_provider.shutdown()
         logger_provider.shutdown()
         tracer_provider.shutdown()

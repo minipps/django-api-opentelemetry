@@ -1,9 +1,6 @@
-"""Temporary Django + Ninja + DRF application used by the built-wheel smoke test.
+"""A one-file Django site that uses Ninja and DRF.
 
-This module is deliberately outside ``tests.project``: the smoke service runs it
-from a clean wheel-installed environment.  Django settings use package defaults
-for tracing, metrics and logs; only exporter configuration comes from the
-environment supplied by ``scripts/smoke.py``.
+Used by the collector smoke test and by ``docker compose up dev``.
 """
 
 from __future__ import annotations

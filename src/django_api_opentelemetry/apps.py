@@ -1,50 +1,47 @@
-"""Installed-app activation for Django telemetry."""
+"""Everything that adding the app to ``INSTALLED_APPS`` switches on."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from importlib.metadata import PackageNotFoundError, version
 
 from django.apps import AppConfig
 
 MIDDLEWARE_PATH = "django_api_opentelemetry.middleware.TelemetryMiddleware"
-_EXCEPTION_DISPATCH_UID = "django_api_opentelemetry.observe_django_exception"
 
 
 class TelemetryConfig(AppConfig):
-    """Validate configuration and activate HTTP, signal and Ninja hooks."""
-
     name = "django_api_opentelemetry"
 
     def ready(self) -> None:
-        # Keep application import time free of Django settings, middleware,
-        # telemetry and optional framework modules. Everything optional is
-        # loaded here.
         from django.conf import settings
         from django.core.signals import got_request_exception
 
         from ._config import get_config
-        from ._drf import install as install_drf
-        from ._ninja import install
-        from .middleware import observe_django_exception
+        from ._telemetry import fail_open
+        from .middleware import log_unhandled_exception
 
-        get_config()
+        get_config()  # Report invalid settings at startup.
 
-        current = getattr(settings, "MIDDLEWARE", None)
-        updated = _insert_middleware(current)
-        if updated is not current:
-            settings.MIDDLEWARE = updated
-
+        if MIDDLEWARE_PATH not in settings.MIDDLEWARE:
+            settings.MIDDLEWARE = [MIDDLEWARE_PATH, *settings.MIDDLEWARE]
         got_request_exception.connect(
-            observe_django_exception,
-            dispatch_uid=_EXCEPTION_DISPATCH_UID,
+            log_unhandled_exception, dispatch_uid="django_api_opentelemetry"
         )
-        install()
-        install_drf()
+        if _is_installed("django-ninja"):
+            with fail_open("instrument Django Ninja"):
+                from . import _ninja
+
+                _ninja.install()
+        if _is_installed("djangorestframework"):
+            with fail_open("instrument Django REST framework"):
+                from . import _drf
+
+                _drf.install()
 
 
-def _insert_middleware(current: Sequence[str] | None) -> Sequence[str]:
-    entries = list(current or ())
-    if MIDDLEWARE_PATH in entries:
-        return current if current is not None else entries
-    entries.insert(0, MIDDLEWARE_PATH)
-    return tuple(entries) if isinstance(current, tuple) else entries
+def _is_installed(distribution: str) -> bool:
+    try:
+        version(distribution)
+    except PackageNotFoundError:
+        return False
+    return True

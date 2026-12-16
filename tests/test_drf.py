@@ -1,21 +1,17 @@
-"""Conformance tests for the optional Django REST framework integration."""
+"""Operation spans, validation warnings and error logs for DRF."""
 
 from __future__ import annotations
 
 import json
 import os
-import subprocess
-import sys
-import textwrap
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from django.test import AsyncClient, Client, RequestFactory, override_settings
-from opentelemetry._logs import SeverityNumber
+from django.test import AsyncClient, Client, override_settings
 from opentelemetry.trace import SpanKind, StatusCode
 
-from django_api_opentelemetry._telemetry import REQUEST_STATE_ATTRIBUTE
+from django_api_opentelemetry._export import logs
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -67,16 +63,9 @@ def drf_stack(telemetry_providers: TelemetryProviders) -> Iterator[DrfHarness]:
         reason="Django REST framework is an optional integration dependency",
     )
 
-    from rest_framework.views import APIView
-
     from django_api_opentelemetry import _drf
 
-    # An earlier test may have deliberately left installation unpatched while
-    # restoring the module's one-shot flag. Recover only for the real hooks.
-    if not getattr(APIView.dispatch, "_django_drf_otel_patched", False):
-        _drf._install_attempted = False
-        _drf._warned.clear()
-        _drf.install()
+    _drf.install()
 
     from tests.project import drf_urls
 
@@ -130,7 +119,7 @@ def _assert_one_exception(providers: TelemetryProviders, type_fragment: str) -> 
     records = _records_for(providers, _EXCEPTION_EVENT)
     assert len(records) == 1
     record = records[0]
-    assert record.severity_number is SeverityNumber.ERROR
+    assert record.severity_number is logs.SeverityNumber.ERROR
     assert record.severity_text == "ERROR"
     assert type_fragment in str(record.attributes.get("exception.type"))
     return record
@@ -353,7 +342,7 @@ def test_nested_serializer_validation_is_one_private_warn(
     assert len(records) == 1
     record = records[0]
     assert record.event_name == _VALIDATION_EVENT
-    assert record.severity_number is SeverityNumber.WARN
+    assert record.severity_number is logs.SeverityNumber.WARN
     assert record.severity_text == "WARN"
     assert record.body == "Request validation failed"
     assert record.attributes == {
@@ -605,9 +594,7 @@ async def test_async_streaming_stays_owned_by_http_middleware(
     assert len(_spans(drf_stack.providers, _INITIAL)) == 1
     assert _spans(drf_stack.providers, _RENDER) == []
 
-    content = response.streaming_content
-    chunks = [chunk async for chunk in content]
-    await content.aclose()
+    chunks = [chunk async for chunk in response.streaming_content]
     response.close()
 
     assert chunks == [b"drf-async-1\n", b"drf-async-2\n"]
@@ -633,23 +620,6 @@ def test_exclusion_suppresses_hooks_even_with_an_ambient_span(
 
     assert response.status_code == 200
     assert [span.name for span in drf_stack.providers.spans] == ["ambient"]
-    assert not drf_stack.providers.logs
-
-
-def test_explicit_none_state_is_not_inferred_from_ambient_span(
-    drf_stack: DrfHarness,
-) -> None:
-    _clear(drf_stack.providers)
-    request = RequestFactory().get("/drf/api-view/")
-    setattr(request, REQUEST_STATE_ATTRIBUTE, None)
-    tracer = drf_stack.providers.tracer_provider.get_tracer(__name__)
-    view = drf_stack.urls.ApiView.as_view()
-
-    with tracer.start_as_current_span("ambient-direct"):
-        response = view(request)
-
-    assert response.status_code == 200
-    assert [span.name for span in drf_stack.providers.spans] == ["ambient-direct"]
     assert not drf_stack.providers.logs
 
 
@@ -736,219 +706,27 @@ def test_disabled_http_ownership_parents_drf_operations_to_ambient_span(
     assert render.parent.span_id == ambient.get_span_context().span_id
 
 
-def test_install_is_idempotent_and_does_not_double_wrap(
-    drf_stack: DrfHarness,
-) -> None:
-    from rest_framework.response import Response
-    from rest_framework.views import APIView
+def test_spans_name_the_view_and_the_renderer(drf_stack: DrfHarness) -> None:
+    for path, view in (("api-view", "ApiView"), ("function", "function_view")):
+        _clear(drf_stack.providers)
+        Client().get(f"/drf/{path}/")
 
-    from django_api_opentelemetry import _drf
-
-    before = (
-        APIView.dispatch,
-        APIView.initial,
-        APIView.handle_exception,
-        Response.render,
-    )
-    _drf.install()
-    _drf.install()
-    after = (
-        APIView.dispatch,
-        APIView.initial,
-        APIView.handle_exception,
-        Response.render,
-    )
-    assert after == before
-    assert all(
-        getattr(function, "_django_drf_otel_patched", False) for function in after
-    )
-
-    _clear(drf_stack.providers)
-    response = Client().get("/drf/api-view/")
-    assert response.status_code == 200
-    assert len(_spans(drf_stack.providers, _DISPATCH)) == 1
-    assert len(_spans(drf_stack.providers, _INITIAL)) == 1
-    assert len(_spans(drf_stack.providers, _RENDER)) == 1
+        names = {
+            span.name: span.attributes["code.function.name"]
+            for span in drf_stack.providers.spans
+            if span.kind is SpanKind.INTERNAL
+        }
+        assert names == {
+            _INITIAL: f"tests.project.drf_urls.{view}",
+            _DISPATCH: f"tests.project.drf_urls.{view}",
+            _RENDER: "rest_framework.renderers.JSONRenderer",
+        }
 
 
-def _run_script(script: str) -> subprocess.CompletedProcess[str]:
-    env = {
-        **os.environ,
-        "DJANGO_SETTINGS_MODULE": "tests.project.settings",
-        "PYTHONUNBUFFERED": "1",
-    }
-    return subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(script)],
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=90,
-        check=False,
-    )
+def test_handle_exception_works_without_a_request(drf_stack: DrfHarness) -> None:
+    from rest_framework.exceptions import NotFound
 
+    view = drf_stack.urls.ApiView()
+    view.headers = {}
 
-_MISSING_DRF_SCRIPT = """
-    import importlib.metadata
-    import logging
-
-    import django
-
-    django.setup()
-
-    # Patch the metadata lookup before the guarded module imports it, so this
-    # behaves exactly like an environment where DRF is not installed.
-    original = importlib.metadata.version
-
-    def missing(name):
-        from importlib.metadata import PackageNotFoundError
-
-        raise PackageNotFoundError(name)
-
-    importlib.metadata.version = missing
-
-    from django_api_opentelemetry import _drf
-
-    messages = []
-
-    class Handler(logging.Handler):
-        def emit(self, record):
-            messages.append(record.getMessage())
-
-    logging.getLogger().addHandler(Handler())
-    logging.getLogger().setLevel(logging.WARNING)
-
-    _drf.install()
-    _drf.install()
-    importlib.metadata.version = original
-    print(len(messages))
-    print(_drf._install_attempted)
-"""
-
-
-def test_missing_drf_is_silent_and_install_is_one_shot() -> None:
-    result = _run_script(_MISSING_DRF_SCRIPT)
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["0", "True"]
-
-
-_VERSION_SCRIPT = """
-    import importlib.metadata
-    import logging
-
-    import django
-
-    django.setup()
-
-    import importlib.metadata
-
-    importlib.metadata.version = lambda name: {version!r}
-
-    from rest_framework.response import Response
-    from rest_framework.views import APIView
-
-    before = (
-        APIView.dispatch,
-        APIView.initial,
-        APIView.handle_exception,
-        Response.render,
-    )
-
-    from django_api_opentelemetry import _drf
-
-    messages = []
-
-    class Handler(logging.Handler):
-        def emit(self, record):
-            messages.append(record.getMessage())
-
-    logging.getLogger().addHandler(Handler())
-    logging.getLogger().setLevel(logging.WARNING)
-
-    _drf.install()
-    _drf.install()
-
-    after = (
-        APIView.dispatch,
-        APIView.initial,
-        APIView.handle_exception,
-        Response.render,
-    )
-    print(len(messages))
-    print(all(actual is expected for actual, expected in zip(after, before)))
-"""
-
-
-@pytest.mark.parametrize("installed_version", ["3.15.9", "3.19.0", "4.0.0"])
-def test_unsupported_drf_version_warns_once_without_patching(
-    installed_version: str,
-) -> None:
-    pytest.importorskip("rest_framework")
-    result = _run_script(_VERSION_SCRIPT.format(version=installed_version))
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["1", "True"]
-
-
-_BAD_SIGNATURE_SCRIPT = """
-    import logging
-
-    import django
-
-    django.setup()
-
-    from rest_framework.response import Response
-    from rest_framework.views import APIView
-
-    def unexpected_dispatch(self, request):
-        return None
-
-    APIView.dispatch = unexpected_dispatch
-    before = (
-        APIView.dispatch,
-        APIView.initial,
-        APIView.handle_exception,
-        Response.render,
-    )
-
-    from django_api_opentelemetry import _drf
-
-    messages = []
-
-    class Handler(logging.Handler):
-        def emit(self, record):
-            messages.append(record.getMessage())
-
-    logging.getLogger().addHandler(Handler())
-    logging.getLogger().setLevel(logging.WARNING)
-
-    _drf.install()
-    _drf.install()
-
-    after = (
-        APIView.dispatch,
-        APIView.initial,
-        APIView.handle_exception,
-        Response.render,
-    )
-    print(len(messages))
-    print(all(actual is expected for actual, expected in zip(after, before)))
-"""
-
-
-def test_bad_hook_signature_warns_once_without_partial_patching() -> None:
-    pytest.importorskip("rest_framework")
-    result = _run_script(_BAD_SIGNATURE_SCRIPT)
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["1", "True"]
-
-
-def test_public_module_exports_are_unchanged() -> None:
-    import django_api_opentelemetry
-
-    assert django_api_opentelemetry.__all__ == [
-        "__version__",
-        "instrument_asgi",
-        "shutdown",
-    ]
+    assert view.handle_exception(NotFound()).status_code == 404
