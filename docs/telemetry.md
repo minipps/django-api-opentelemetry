@@ -42,18 +42,9 @@ Validation events contain the number of errors and the URL pattern. Every event
 is linked to the trace it belongs to, and is recorded even if that trace was not
 sampled.
 
-## Privacy
-
-These are never recorded: URL paths, query strings, headers, cookies, request and
-response bodies, users, IP addresses, and the input that failed validation.
-
-**Exceptions are the one place to be careful.** Their messages and stack traces
-are recorded as they are, so an exception that mentions an email address sends
-that address to your backend. If that is a problem, remove it in your collector,
-or turn log events off with `"logs": False`.
-
 ## What is not recorded
 
+- Personal data, unless an exception mentions it. See [privacy](privacy.md).
 - WebSockets, Celery tasks and management commands.
 - Your own `logging` calls.
 - Database queries. Use an OpenTelemetry instrumentation for your database

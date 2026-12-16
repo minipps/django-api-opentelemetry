@@ -50,7 +50,8 @@ uvx --with-requirements docs/requirements.txt --from sphinx sphinx-build -W docs
 - **Never break a request.** Anything that calls OpenTelemetry or user code goes
   inside `fail_open()`. The application's own exceptions pass through unchanged.
 - **Never record user data.** No paths, queries, headers, bodies or rejected
-  input. URL patterns, status codes and exception details are fine.
+  input. Exception messages are the only exception, and `privacy_mode` leaves
+  those out. `docs/privacy.md` makes promises about this, so keep it true.
 - **Plain Django must work** without Ninja, DRF or the OpenTelemetry SDK. Only
   import those where they are needed.
 - **Names are a public API.** People build dashboards and alerts on the span,

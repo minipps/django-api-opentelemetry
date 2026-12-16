@@ -17,6 +17,7 @@ DJANGO_API_OTEL = {
 | `logs` | `True` | Record exceptions and validation failures. |
 | `operation_spans` | `True` | Show the steps inside Ninja and DRF requests. |
 | `http_instrumentation` | `True` | Record the HTTP request itself. Turn it off if another tool does that. |
+| `privacy_mode` | `False` | Leave out exception messages, which can contain [personal data](privacy.md). |
 | `exclude` | `None` | A function that takes a request and returns `True` to ignore it. |
 | `auto_configure` | `False` | Send the data to the endpoint in your environment variables. |
 | `tracer_provider` | `None` | Use this provider instead of the global one. |

@@ -38,6 +38,7 @@ class Config:
     logs: bool = True
     operation_spans: bool = True
     http_instrumentation: bool = True
+    privacy_mode: bool = False
     auto_configure: bool = False
     exclude: Callable[[HttpRequest], bool] | None = None
     tracer_provider: TracerProvider | None = None

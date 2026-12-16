@@ -45,6 +45,19 @@ application = instrument_asgi(get_asgi_application())
 Telemetry is sent in batches. This makes sure the last batch is sent when the
 server stops.
 
+If you already wrap your application, or use
+[django-asgi-lifespan](https://pypi.org/project/django-asgi-lifespan/), put
+`instrument_asgi` on the outside. Your own startup and shutdown code runs as
+before:
+
+```python
+# asgi.py
+from django_asgi_lifespan.asgi import get_asgi_application
+from django_api_opentelemetry import instrument_asgi
+
+application = instrument_asgi(get_asgi_application())
+```
+
 ## 4. Choose where to send the data
 
 ```bash
@@ -72,5 +85,6 @@ Metrics are sent once a minute, so they take a little longer.
 self
 configuration
 telemetry
+privacy
 production
 ```

@@ -6,6 +6,7 @@ import asyncio
 import gc
 import io
 import logging
+import re
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import TYPE_CHECKING, Any
 
@@ -95,6 +96,13 @@ async def slow(request: HttpRequest) -> HttpResponse:
     return HttpResponse()
 
 
+def quotes_input(request: HttpRequest) -> HttpResponse:
+    try:
+        int(request.POST["field"])
+    except ValueError as cause:
+        raise LookupError(request.GET["q"]) from cause
+
+
 def ping(request: HttpRequest, pk: int) -> HttpResponse:
     note("view")
     return HttpResponse(b"ok")
@@ -108,6 +116,7 @@ urlpatterns = [
     path("chunks/sync-error/", stream(failing_sync_chunks)),
     path("chunks/async-error/", stream(failing_async_chunks)),
     path("aborted/", aborted),
+    path("quotes-input/", quotes_input),
     path("slow/", slow),
 ]
 
@@ -338,6 +347,59 @@ def test_signals_can_be_turned_off(configure: Configure, option: str) -> None:
         "logs": bool(telemetry.events()),
     }
     assert recorded == {name: name != option for name in recorded}
+
+
+def everything(telemetry: TelemetryProviders) -> str:
+    """All that was recorded, as text."""
+    return "".join(
+        [span.to_json() for span in telemetry.spans]
+        + [f"{event.body} {dict(event.attributes)}" for event in telemetry.events()]
+        + [str(telemetry.metrics())]
+    )
+
+
+def send_secrets() -> None:
+    """Put a secret in every part of a request that a client controls."""
+    client = Client(
+        raise_request_exception=False,
+        REMOTE_ADDR="secret-address",
+        headers={
+            "user-agent": "secret-agent",
+            "authorization": "secret-token",
+            "x-forwarded-for": "secret-address",
+            "baggage": "user=secret-baggage",
+        },
+    )
+    client.cookies["session"] = "secret-cookie"
+    client.post("/quotes-input/?q=secret-query", {"field": "secret-body"})
+    client.get("/secret-path/")
+    client.generic("SECRET-METHOD", "/items/7/")
+
+
+def test_client_data_is_not_recorded(configure: Configure) -> None:
+    telemetry = configure()
+
+    send_secrets()
+
+    recorded = everything(telemetry)
+    found = set(re.findall(r"secret-\w+", recorded, re.IGNORECASE))
+    # The view's exceptions quote the query and the body.
+    assert found == {"secret-query", "secret-body", "SECRET-METHOD"}
+
+
+def test_privacy_mode_leaves_out_exception_messages_too(configure: Configure) -> None:
+    telemetry = configure(privacy_mode=True)
+
+    send_secrets()
+
+    assert "secret" not in everything(telemetry).lower()
+    [event] = telemetry.events(EXCEPTION)
+    assert event.attributes["exception.type"] == "LookupError"
+    assert "exception.message" not in event.attributes
+    stacktrace = event.attributes["exception.stacktrace"]
+    assert stacktrace.startswith("Traceback (most recent call last):\n")
+    assert "in quotes_input\n" in stacktrace
+    assert stacktrace.endswith("\nLookupError")
 
 
 def test_http_instrumentation_off_keeps_logs_in_the_active_trace(

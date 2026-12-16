@@ -34,6 +34,7 @@ def test_config_fields_and_defaults() -> None:
         "logs",
         "operation_spans",
         "http_instrumentation",
+        "privacy_mode",
         "auto_configure",
         "exclude",
         "tracer_provider",
@@ -46,6 +47,7 @@ def test_config_fields_and_defaults() -> None:
     assert config.logs is True
     assert config.operation_spans is True
     assert config.http_instrumentation is True
+    assert config.privacy_mode is False
     assert config.auto_configure is False
     assert config.exclude is None
     assert config.tracer_provider is None
@@ -193,6 +195,7 @@ def test_unknown_setting_is_rejected() -> None:
         "logs",
         "operation_spans",
         "http_instrumentation",
+        "privacy_mode",
         "auto_configure",
     ],
 )

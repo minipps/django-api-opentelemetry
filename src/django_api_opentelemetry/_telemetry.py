@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+import traceback
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from importlib.metadata import version
@@ -135,7 +136,11 @@ class RequestRecord:
         if config.http_instrumentation:
             self._context = _parent_context(request)
             if config.tracing:
-                original = {} if known else {"http.request.method_original": method}
+                # The client made up this name, so it could be anything.
+                keep_original = not known and not config.privacy_mode
+                original = (
+                    {"http.request.method_original": method} if keep_original else {}
+                )
                 self._span = telemetry.tracer.start_span(
                     self._span_name,
                     context=self._context,
@@ -175,12 +180,13 @@ class RequestRecord:
             return
         self._error = error
         self._error_type = self._error_type or dotted_name(type(error))
+        private = self.telemetry.config.privacy_mode
         self._log(
             "http.server.request.exception",
             logs.SeverityNumber.ERROR,
             "Unhandled exception in Django request",
-            {},
-            error,
+            _describe_without_message(error) if private else {},
+            None if private else error,
         )
 
     def _log(
@@ -296,6 +302,20 @@ def dotted_name(obj: Any) -> str:
         name = short_name  # DRF's @api_view only passes on the short name.
     module = getattr(obj, "__module__", None)
     return name if module in (None, "builtins") else f"{module}.{name}"
+
+
+def _describe_without_message(error: Exception) -> dict[str, Any]:
+    """Describe an exception by its type and the code that it went through.
+
+    Messages often quote user input. Only this exception is described, not the
+    ones that led to it, because Python formats those together with theirs.
+    """
+    frames = "".join(traceback.format_tb(error.__traceback__))
+    name = dotted_name(type(error))
+    return {
+        "exception.type": name,
+        "exception.stacktrace": f"Traceback (most recent call last):\n{frames}{name}",
+    }
 
 
 def _parent_context(request: HttpRequest) -> otel_context.Context:
