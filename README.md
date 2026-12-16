@@ -32,7 +32,7 @@ INSTALLED_APPS = [
 Then tell it where your collector is and start your server as usual:
 
 ```bash
-export DJANGO_NINJA_OTEL_AUTO_CONFIGURE=true
+export DJANGO_API_OTEL_AUTO_CONFIGURE=true
 export OTEL_SERVICE_NAME=my-api
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 ```

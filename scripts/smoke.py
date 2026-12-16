@@ -117,7 +117,7 @@ def main() -> None:
         cwd=Path(__file__).parent,
         env=os.environ
         | {
-            "DJANGO_NINJA_OTEL_AUTO_CONFIGURE": "true",
+            "DJANGO_API_OTEL_AUTO_CONFIGURE": "true",
             "OTEL_EXPORTER_OTLP_ENDPOINT": ENDPOINT,
         },
     )

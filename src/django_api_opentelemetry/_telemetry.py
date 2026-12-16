@@ -99,7 +99,7 @@ class Telemetry:
     def begin(self, request: HttpRequest) -> RequestRecord | None:
         """Start recording a request, or return ``None`` if it is excluded."""
         configure_export(self.config)
-        with fail_open("evaluate DJANGO_NINJA_OTEL['exclude']"):
+        with fail_open("evaluate DJANGO_API_OTEL['exclude']"):
             if self.config.exclude is not None and self.config.exclude(request):
                 return None
         with fail_open("start recording a request"):

@@ -7,7 +7,7 @@ For people and coding agents alike. User documentation is in `docs/`.
 | File in `src/django_api_opentelemetry/` | What it does |
 | --- | --- |
 | `apps.py` | Adds the middleware, connects the error signal, installs the framework hooks |
-| `_config.py` | Reads and validates the `DJANGO_NINJA_OTEL` setting |
+| `_config.py` | Reads and validates the `DJANGO_API_OTEL` setting |
 | `middleware.py` | Follows each request from start to finish, including streaming |
 | `_telemetry.py` | Creates the spans, metrics and log events |
 | `_ninja.py`, `_drf.py` | Wrap the framework methods that every request goes through |

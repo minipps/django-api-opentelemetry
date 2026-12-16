@@ -247,7 +247,7 @@ def ninja_stack(telemetry_providers: Any) -> Iterator[NinjaHarness]:
             ROOT_URLCONF=urlconf,
             MIDDLEWARE=[_MIDDLEWARE],
             DEBUG=False,
-            DJANGO_NINJA_OTEL=_config(telemetry_providers),
+            DJANGO_API_OTEL=_config(telemetry_providers),
         ):
             yield NinjaHarness(
                 api=api,
@@ -519,7 +519,7 @@ def test_sampling_does_not_suppress_error_or_validation_logs(
     tracer_provider = TracerProvider(sampler=ALWAYS_OFF)
     tracer_provider.add_span_processor(SimpleSpanProcessor(span_exporter))
     config = _config(ninja_stack.providers, tracer_provider=tracer_provider)
-    settings.DJANGO_NINJA_OTEL = config
+    settings.DJANGO_API_OTEL = config
     _clear(ninja_stack.providers)
 
     try:
@@ -538,7 +538,7 @@ def test_sampling_does_not_suppress_error_or_validation_logs(
 
 def test_operation_spans_disabled(ninja_stack: NinjaHarness, settings: Any) -> None:
     config = _config(ninja_stack.providers, operation_spans=False)
-    settings.DJANGO_NINJA_OTEL = config
+    settings.DJANGO_API_OTEL = config
     _clear(ninja_stack.providers)
 
     response = Client().get("/ninja/ok")
@@ -553,7 +553,7 @@ def test_tracing_disabled_keeps_validation_log(
     ninja_stack: NinjaHarness, settings: Any
 ) -> None:
     config = _config(ninja_stack.providers, tracing=False)
-    settings.DJANGO_NINJA_OTEL = config
+    settings.DJANGO_API_OTEL = config
     _clear(ninja_stack.providers)
 
     response = Client().get("/ninja/items/not-an-int")
@@ -565,7 +565,7 @@ def test_tracing_disabled_keeps_validation_log(
 
 def test_logs_disabled_keeps_spans(ninja_stack: NinjaHarness, settings: Any) -> None:
     config = _config(ninja_stack.providers, logs=False)
-    settings.DJANGO_NINJA_OTEL = config
+    settings.DJANGO_API_OTEL = config
     _clear(ninja_stack.providers)
 
     response = Client(raise_request_exception=False).get("/ninja/error")
@@ -579,7 +579,7 @@ def test_logs_disabled_keeps_spans(ninja_stack: NinjaHarness, settings: Any) -> 
 def test_requests_that_are_not_recorded_are_left_alone(
     ninja_stack: NinjaHarness, settings: Any
 ) -> None:
-    settings.DJANGO_NINJA_OTEL = _config(
+    settings.DJANGO_API_OTEL = _config(
         ninja_stack.providers, exclude=lambda request: True
     )
     tracer = ninja_stack.providers.tracer_provider.get_tracer(__name__)

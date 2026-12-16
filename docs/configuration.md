@@ -5,12 +5,10 @@ settings:
 
 ```python
 # settings.py
-DJANGO_NINJA_OTEL = {
+DJANGO_API_OTEL = {
     "exclude": lambda request: request.path == "/health",
 }
 ```
-
-The name says "Ninja" for historical reasons. It applies to every request.
 
 | Option | Default | What it does |
 | --- | --- | --- |
@@ -32,7 +30,7 @@ Django refuses to start if an option is misspelled or has the wrong type.
 
 ## Environment variables
 
-`DJANGO_NINJA_OTEL_AUTO_CONFIGURE=true` does the same as the `auto_configure`
+`DJANGO_API_OTEL_AUTO_CONFIGURE=true` does the same as the `auto_configure`
 option. If both are set, the option wins.
 
 With it turned on, the standard OpenTelemetry variables decide what is sent and
@@ -52,3 +50,10 @@ is usually port 4318; gRPC is not supported. The OpenTelemetry documentation
 lists [all the other variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/).
 
 `OTEL_SDK_DISABLED=true` turns the whole package off, whatever your settings say.
+
+## Upgrading from 0.2
+
+`DJANGO_NINJA_OTEL` is now `DJANGO_API_OTEL`, and
+`DJANGO_NINJA_OTEL_AUTO_CONFIGURE` is now `DJANGO_API_OTEL_AUTO_CONFIGURE`. The
+old names still work, with a deprecation warning. If you set both, the new name
+wins.

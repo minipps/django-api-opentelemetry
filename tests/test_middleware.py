@@ -119,7 +119,7 @@ def configure(settings: Any, telemetry_providers: TelemetryProviders) -> Configu
     def configure(**options: Any) -> TelemetryProviders:
         settings.MIDDLEWARE = options.pop("middleware", [MIDDLEWARE_PATH])
         settings.ROOT_URLCONF = __name__
-        settings.DJANGO_NINJA_OTEL = {
+        settings.DJANGO_API_OTEL = {
             "tracer_provider": telemetry_providers.tracer_provider,
             "meter_provider": telemetry_providers.meter_provider,
             "logger_provider": telemetry_providers.logger_provider,
@@ -528,9 +528,7 @@ def test_broken_exclude_does_not_break_requests(
         assert Client().get("/items/7/").status_code == 200
 
     assert len(telemetry.server_spans) == 3
-    assert warnings() == [
-        "OpenTelemetry could not evaluate DJANGO_NINJA_OTEL['exclude']"
-    ]
+    assert warnings() == ["OpenTelemetry could not evaluate DJANGO_API_OTEL['exclude']"]
 
 
 def test_broken_sampler_does_not_break_requests(
