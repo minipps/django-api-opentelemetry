@@ -333,6 +333,7 @@ otlp = [
 [package.dev-dependencies]
 dev = [
     { name = "build" },
+    { name = "django-asgi-lifespan" },
     { name = "django-stubs" },
     { name = "httpx" },
     { name = "opentelemetry-instrumentation-django", extra = ["asgi"] },
@@ -361,6 +362,7 @@ provides-extras = ["drf", "ninja", "otlp"]
 [package.metadata.requires-dev]
 dev = [
     { name = "build", specifier = ">=1.2" },
+    { name = "django-asgi-lifespan", specifier = ">=0.5" },
     { name = "django-stubs", specifier = ">=5.2" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "opentelemetry-instrumentation-django", extras = ["asgi"], specifier = ">=0.65b0" },
@@ -373,6 +375,19 @@ dev = [
     { name = "uv-build", specifier = ">=0.13,<0.14" },
     { name = "uvicorn", specifier = ">=0.34" },
     { name = "zizmor", specifier = ">=1.31,<2" },
+]
+
+[[package]]
+name = "django-asgi-lifespan"
+version = "0.5.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "asgiref" },
+    { name = "django" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/32/34/1ed378ae4adce12cb5c90f0904308bc0a716142a7b9d5b67c605503760be/django_asgi_lifespan-0.5.4.tar.gz", hash = "sha256:035c2d3392a52f85a317608833bd79bf4d9d1c569d189465c3511bc5909064f0", size = 9850, upload-time = "2026-10-22T12:42:44.97Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/39/fb/938f8212bb1a53f675624c4b49c065ac4379d5deb2d17d000e2df9eb30e7/django_asgi_lifespan-0.5.4-py3-none-any.whl", hash = "sha256:81eed315ab3e21bb14ef230076954500cbab22b94ea1feb7233378d9d4d4c92b", size = 12292, upload-time = "2026-10-22T12:42:43.929Z" },
 ]
 
 [[package]]
