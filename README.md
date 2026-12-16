@@ -69,3 +69,7 @@ application = instrument_asgi(get_asgi_application())
 
 Issues and pull requests are welcome. [AGENTS.md](https://github.com/minipps/django-api-opentelemetry/blob/main/AGENTS.md)
 explains how the code is laid out and how to run the checks.
+
+## License
+
+[MIT](https://github.com/minipps/django-api-opentelemetry/blob/main/LICENSE)
